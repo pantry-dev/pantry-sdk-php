@@ -1,0 +1,115 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../src/PantryError.php';
+require_once __DIR__ . '/../src/HttpClient.php';
+require_once __DIR__ . '/../src/QueryBuilder.php';
+require_once __DIR__ . '/../src/AuthClient.php';
+require_once __DIR__ . '/../src/StorageClient.php';
+require_once __DIR__ . '/../src/RealtimeChannel.php';
+require_once __DIR__ . '/../src/PantryClient.php';
+
+use Pantry\PantryClient;
+use Pantry\PantryError;
+
+$failures = 0;
+function check(bool $cond, string $label): void
+{
+    global $failures;
+    if ($cond) {
+        echo "ok - {$label}\n";
+    } else {
+        $failures++;
+        echo "FAIL - {$label}\n";
+    }
+}
+
+function envelope($data, int $status = 200): string
+{
+    return json_encode(['request_id' => 'r1', 'status' => 'success', 'data' => $data], JSON_THROW_ON_ERROR);
+}
+
+function clientWith(callable $handler, array $extra = []): PantryClient
+{
+    $options = array_merge(['transport' => $handler], $extra);
+    return PantryClient::create('https://h/v1/projects/prj_1', 'key_anon', $options);
+}
+
+// select + filters
+$seenUrl = '';
+$client = clientWith(function ($method, $url, $headers, $body) use (&$seenUrl) {
+    $seenUrl = $url;
+    return [200, envelope(['items' => [['_id' => 'rec_1', 'title' => 'hi']], 'total' => 1, 'limit' => 5, 'offset' => 0])];
+});
+$rows = $client->from('tasks')->eq('done', false)->limit(5)->execute();
+check(count($rows) === 1 && $rows[0]['_id'] === 'rec_1', 'select returns rows');
+check(strpos($seenUrl, 'limit=5') !== false, 'select sends limit');
+parse_str(parse_url($seenUrl, PHP_URL_QUERY) ?? '', $qs);
+$filter = json_decode($qs['filter'] ?? '', true);
+check(($filter['conditions'][0]['field'] ?? null) === 'done' && ($filter['conditions'][0]['value'] ?? null) === false, 'select sends filter JSON');
+
+// insert uses POST
+$method = '';
+$client = PantryClient::service('https://h/v1/projects/prj_1', 'key_service', [
+    'transport' => function ($m, $u, $h, $b) use (&$method) {
+        $method = $m;
+        return [201, envelope(['_id' => 'rec_9', 'title' => 'x'])];
+    },
+]);
+$rows = $client->from('tasks')->insert(['title' => 'x'])->execute();
+check($method === 'POST' && ($rows[0]['_id'] ?? null) === 'rec_9', 'insert uses POST');
+
+// error envelope
+$client = clientWith(fn() => [403, json_encode(['request_id' => 'r5', 'status' => 'error', 'error' => ['code' => 'forbidden', 'message' => 'no']])]);
+try {
+    $client->from('tasks')->select()->execute();
+    check(false, 'error envelope throws');
+} catch (PantryError $e) {
+    check($e->status === 403 && $e->code() === 'forbidden', 'error envelope throws PantryError');
+}
+
+// signIn emits onToken
+$seenBody = null;
+$tokens = [];
+$client = clientWith(function ($m, $u, $h, $b) use (&$seenBody) {
+    $seenBody = $b;
+    return [200, envelope(['user' => ['id' => 'eu_1'], 'access_token' => 'tok', 'refresh_token' => 'ref'])];
+}, ['onToken' => function ($p) use (&$tokens) { $tokens[] = $p; }]);
+$payload = $client->auth->signIn('a@example.com', 'password-123');
+check(($payload['access_token'] ?? null) === 'tok', 'signIn returns tokens');
+check(($tokens[0]['accessToken'] ?? null) === 'tok', 'signIn emits onToken');
+check(strpos((string)$seenBody, 'a@example.com') !== false, 'signIn sends email');
+
+// sql() service only
+$client = PantryClient::service('https://h/v1/projects/prj_1', 'key_service', [
+    'transport' => fn() => [200, envelope(['columns' => ['_id'], 'rows' => [['_id' => 'rec_1']], 'total' => 1])],
+]);
+$res = $client->sql('SELECT _id FROM c_tasks');
+check(($res['columns'][0] ?? null) === '_id', 'sql runs on service client');
+
+$calls = 0;
+$anon = clientWith(function () use (&$calls) {
+    $calls++;
+    return [200, envelope([])];
+});
+try {
+    $anon->sql('SELECT 1 AS ok');
+    check(false, 'sql refuses anon client locally');
+} catch (RuntimeException $e) {
+    check($calls === 0, 'sql refuses anon client locally');
+}
+
+// storage upload path
+$seenUrl = '';
+$client = clientWith(function ($m, $u, $h, $b) use (&$seenUrl) {
+    $seenUrl = $u;
+    return [201, envelope(['bucket' => 'assets', 'path' => 'img/logo.png'])];
+});
+$client->storage->from('assets')->upload('img/logo.png', 'bytes', 'image/png');
+check(strpos($seenUrl, '/storage/buckets/assets/objects/img/logo.png') !== false, 'storage upload hits object path');
+
+if ($failures > 0) {
+    fwrite(STDERR, "{$failures} failure(s)\n");
+    exit(1);
+}
+echo "all tests passed\n";
