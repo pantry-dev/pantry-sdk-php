@@ -13,6 +13,7 @@ class QueryBuilder
     private HttpClient $http;
     private string $table;
     private array $conditions = [];
+    private string $groupOp = 'and';
     private array $sorts = [];
     private ?int $rangeFrom = null;
     private ?int $rangeCount = null;
@@ -58,6 +59,10 @@ class QueryBuilder
     public function inList(string $field, array $values): self { return $this->add($field, 'in', null, $values); }
     public function isVal(string $field, $value): self { return $this->add($field, 'is', $value); }
     public function isNot(string $field, $value): self { return $this->add($field, 'isnot', $value); }
+
+    /** Combine every condition with OR instead of AND (one flat filter group;
+     *  the API has no mixed AND/OR nesting). */
+    public function or(): self { $this->groupOp = 'or'; return $this; }
 
     public function order(string $field, bool $ascending = true): self
     {
@@ -120,7 +125,7 @@ class QueryBuilder
     {
         $params = [];
         if ($this->conditions !== []) {
-            $params['filter'] = json_encode(['op' => 'and', 'conditions' => $this->conditions]);
+            $params['filter'] = json_encode(['op' => $this->groupOp, 'conditions' => $this->conditions]);
         }
         if ($this->sorts !== []) {
             $parts = [];

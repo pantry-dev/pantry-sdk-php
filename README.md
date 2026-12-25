@@ -89,6 +89,22 @@ Batasan:
 
 Policy server tetap berlaku: tanpa grant tetap 401/403, row filter di server.
 
+## Schema & permissions (service client)
+
+Method bertipe untuk schema dan grant collection (server menolak anon key):
+
+```php
+$service->createCollection('notes', [['name' => 'body', 'type' => 'string', 'required' => true]]);
+$service->addField('notes', ['name' => 'pinned', 'type' => 'boolean']);
+$collections = $service->listCollections();
+$service->setPermissions('notes', ['subject_type' => 'anon', 'actions' => ['read']]); // using/check opsional
+$service->deletePermissions('notes', 'anon'); // subject_id tersimpan "*"
+$service->deleteCollection('notes');
+```
+
+Filter builder menggabungkan semua kondisi dengan AND, atau OR setelah
+`->or()`. API hanya punya satu grup datar (tanpa AND/OR campuran).
+
 ## SQL read-only untuk service client
 
 ```php

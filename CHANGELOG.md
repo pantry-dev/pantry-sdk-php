@@ -19,6 +19,12 @@ heading is the initial implementation. Format follows
 - `executeCount()` returning the server-side filtered total (the list
   envelope's `total`), and `executeList()` returning the full list
   envelope (`items`/`total`/`limit`/`offset`).
+- Typed database schema & permissions on the client: `listCollections`,
+  `getCollection`, `createCollection`, `deleteCollection`, `addField`,
+  `listPermissions`, `setPermissions`, `deletePermissions` (service key
+  required by the API).
+- Query builder `or()`: combines the flat filter group with OR instead
+  of AND.
 
 Initial implementation (predates this changelog):
 

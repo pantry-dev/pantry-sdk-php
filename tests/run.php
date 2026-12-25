@@ -80,6 +80,44 @@ check(($list['total'] ?? null) === 42 && count($list['items'] ?? []) === 2, 'exe
 // no fake upsert: the API has no upsert endpoint
 check(!method_exists(Pantry\QueryBuilder::class, 'upsert'), 'no upsert method');
 
+// or() flips the filter group
+$seenUrl = '';
+$client = clientWith(function ($method, $url, $headers, $body) use (&$seenUrl) {
+    $seenUrl = $url;
+    return [200, envelope(['items' => [], 'total' => 0, 'limit' => 25, 'offset' => 0])];
+});
+$client->from('tasks')->eq('done', false)->eq('title', 'x')->or()->execute();
+parse_str(parse_url($seenUrl, PHP_URL_QUERY) ?? '', $qs);
+$filter = json_decode($qs['filter'] ?? '', true);
+check(($filter['op'] ?? null) === 'or' && count($filter['conditions'] ?? []) === 2, 'or() flips filter group to OR');
+
+// schema + permissions methods
+$calls = [];
+$client = PantryClient::service('https://h/v1/projects/prj_1', 'key_service', [
+    'transport' => function ($m, $u, $h, $b) use (&$calls) {
+        $calls[] = [$m, $u, $b !== null && $b !== '' ? json_decode((string)$b, true) : null];
+        if ($m === 'GET' && str_ends_with($u, '/collections')) {
+            return [200, envelope(['items' => [['id' => 'col_1', 'name' => 'tasks', 'fields' => []]], 'total' => 1, 'limit' => 1, 'offset' => 0])];
+        }
+        if ($m === 'GET' && str_ends_with($u, '/permissions')) {
+            return [200, envelope(['items' => [['subject_type' => 'anon', 'subject_id' => '*', 'actions' => ['read']]], 'total' => 1, 'limit' => 1, 'offset' => 0])];
+        }
+        return [201, envelope(['id' => 'col_1', 'name' => 'tasks'])];
+    },
+]);
+check(($client->listCollections()[0]['name'] ?? null) === 'tasks', 'listCollections unwraps items');
+$client->createCollection('tasks', [['name' => 'title', 'type' => 'string', 'required' => true]]);
+check($calls[1][0] === 'POST' && ($calls[1][2]['name'] ?? null) === 'tasks', 'createCollection POSTs name+fields');
+$client->addField('tasks', ['name' => 'done', 'type' => 'boolean']);
+check(strpos($calls[2][1], '/collections/tasks/fields') !== false, 'addField hits fields path');
+$client->deleteCollection('tasks');
+check($calls[3][0] === 'DELETE', 'deleteCollection uses DELETE');
+check(($client->listPermissions('tasks')[0]['subject_type'] ?? null) === 'anon', 'listPermissions unwraps items');
+$client->setPermissions('tasks', ['subject_type' => 'anon', 'actions' => ['read']]);
+check($calls[5][0] === 'PUT' && ($calls[5][2]['subject_id'] ?? null) === '*', 'setPermissions defaults subject_id to *');
+$client->deletePermissions('tasks', 'anon');
+check($calls[6][0] === 'DELETE' && ($calls[6][2]['subject_id'] ?? null) === '*', 'deletePermissions defaults subject_id to *');
+
 // error envelope
 $client = clientWith(fn() => [403, json_encode(['request_id' => 'r5', 'status' => 'error', 'error' => ['code' => 'forbidden', 'message' => 'no']])]);
 try {

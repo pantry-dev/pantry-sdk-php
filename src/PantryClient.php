@@ -44,6 +44,80 @@ class PantryClient
         return new RealtimeChannel($this->http, $name);
     }
 
+    // -- Schema (collections & fields; service key required by the API) ----
+
+    private function collectionsUrl(string $suffix = ''): string
+    {
+        return $this->http->projectURL('database', '/collections' . $suffix);
+    }
+
+    /** List the project's collections with their fields. */
+    public function listCollections(): array
+    {
+        $data = $this->http->request('GET', $this->collectionsUrl());
+        return HttpClient::asList($data)['items'];
+    }
+
+    /** Fetch one collection (with fields) by name. */
+    public function getCollection(string $name): array
+    {
+        return $this->http->request('GET', $this->collectionsUrl('/' . rawurlencode($name)));
+    }
+
+    /** Create a collection. $fields is a list of field arrays such as
+     *  ['name' => 'title', 'type' => 'string', 'required' => true]. */
+    public function createCollection(string $name, array $fields): array
+    {
+        return $this->http->request('POST', $this->collectionsUrl(), ['name' => $name, 'fields' => $fields]);
+    }
+
+    /** Delete a collection and all of its rows. */
+    public function deleteCollection(string $name): void
+    {
+        $this->http->request('DELETE', $this->collectionsUrl('/' . rawurlencode($name)));
+    }
+
+    /** Add one field array to a collection; returns the updated collection. */
+    public function addField(string $collection, array $field): array
+    {
+        return $this->http->request('POST', $this->collectionsUrl('/' . rawurlencode($collection) . '/fields'), $field);
+    }
+
+    // -- Row permissions (service key required by the API) -----------------
+
+    private function permissionsUrl(string $collection): string
+    {
+        return $this->collectionsUrl('/' . rawurlencode($collection) . '/permissions');
+    }
+
+    /** List the grants (permissions) of one collection. */
+    public function listPermissions(string $collection): array
+    {
+        $data = $this->http->request('GET', $this->permissionsUrl($collection));
+        return HttpClient::asList($data)['items'];
+    }
+
+    /**
+     * Create or replace one subject's grant on a collection.
+     * $permission: ['subject_type' => ..., 'subject_id' => ... (default '*'),
+     *               'actions' => [...], 'using' => filter?, 'check' => filter?]
+     */
+    public function setPermissions(string $collection, array $permission): array
+    {
+        $permission['subject_id'] = $permission['subject_id'] ?? '*';
+        return $this->http->request('PUT', $this->permissionsUrl($collection), $permission);
+    }
+
+    /** Remove every grant of one subject. For any/anon/authenticated role
+     *  subjects the stored id is '*', which is the default here. */
+    public function deletePermissions(string $collection, string $subjectType, string $subjectId = '*'): void
+    {
+        $this->http->request('DELETE', $this->permissionsUrl($collection), [
+            'subject_type' => $subjectType,
+            'subject_id' => $subjectId === '' ? '*' : $subjectId,
+        ]);
+    }
+
     /** Raw escape hatch for service-side administration. */
     public function httpClient(): HttpClient
     {
