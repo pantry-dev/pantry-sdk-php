@@ -81,7 +81,11 @@ Batasan:
 - `update()`/`delete()` ber-filter mengambil row yang cocok lalu PATCH/DELETE
   satu per satu — API tidak punya bulk mutation.
 - Rows dan payload adalah array PHP biasa.
-- `insert()` dengan array list hanya memakai elemen pertama.
+- `insert()` dengan list membuat satu row per POST, berurutan; kegagalan di
+  tengah melempar error dan row sebelumnya tetap tersimpan.
+- `executeCount()` mengembalikan total server (`total` envelope) untuk filter
+  saat ini; `executeList()` mengembalikan envelope penuh.
+- Tidak ada `upsert()`: API tidak menyediakan endpoint upsert.
 
 Policy server tetap berlaku: tanpa grant tetap 401/403, row filter di server.
 

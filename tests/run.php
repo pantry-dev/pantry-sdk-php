@@ -59,6 +59,27 @@ $client = PantryClient::service('https://h/v1/projects/prj_1', 'key_service', [
 $rows = $client->from('tasks')->insert(['title' => 'x'])->execute();
 check($method === 'POST' && ($rows[0]['_id'] ?? null) === 'rec_9', 'insert uses POST');
 
+// insert with a list POSTs each row in order
+$bodies = [];
+$client = PantryClient::service('https://h/v1/projects/prj_1', 'key_service', [
+    'transport' => function ($m, $u, $h, $b) use (&$bodies) {
+        $row = json_decode((string)$b, true);
+        $bodies[] = $row;
+        return [201, envelope(['_id' => 'rec_' . $row['title'], 'title' => $row['title']])];
+    },
+]);
+$rows = $client->from('tasks')->insert([['title' => 'a'], ['title' => 'b']])->execute();
+check($bodies === [['title' => 'a'], ['title' => 'b']] && ($rows[1]['_id'] ?? null) === 'rec_b', 'insert list POSTs each row');
+
+// count returns the envelope total, not the page size
+$client = clientWith(fn() => [200, envelope(['items' => [['_id' => 'rec_1'], ['_id' => 'rec_2']], 'total' => 42, 'limit' => 2, 'offset' => 0])]);
+check($client->from('tasks')->limit(2)->executeCount() === 42, 'executeCount returns envelope total');
+$list = $client->from('tasks')->limit(2)->executeList();
+check(($list['total'] ?? null) === 42 && count($list['items'] ?? []) === 2, 'executeList returns full envelope');
+
+// no fake upsert: the API has no upsert endpoint
+check(!method_exists(Pantry\QueryBuilder::class, 'upsert'), 'no upsert method');
+
 // error envelope
 $client = clientWith(fn() => [403, json_encode(['request_id' => 'r5', 'status' => 'error', 'error' => ['code' => 'forbidden', 'message' => 'no']])]);
 try {

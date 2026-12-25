@@ -80,8 +80,6 @@ class QueryBuilder
         return $this;
     }
 
-    public function count(): self { return $this; }
-
     public function byId(string $id): ?array
     {
         $this->singleId = $id;
@@ -103,8 +101,6 @@ class QueryBuilder
         $this->payload = $values;
         return $this;
     }
-
-    public function upsert($values): self { return $this->insert($values); }
 
     public function delete(): self
     {
@@ -146,11 +142,17 @@ class QueryBuilder
     public function execute(): array
     {
         if ($this->mode === 'insert') {
-            $values = is_array($this->payload) && array_is_list($this->payload) && $this->payload !== []
-                ? $this->payload[0]
-                : $this->payload;
-            $created = $this->http->request('POST', $this->rowsPath(), $values);
-            return [$created];
+            // The API creates one row per POST; a list payload is inserted row
+            // by row in order. A failure midway throws and leaves earlier rows
+            // in place (no transaction to roll back).
+            $values = is_array($this->payload) && array_is_list($this->payload)
+                ? $this->payload
+                : [$this->payload];
+            $created = [];
+            foreach ($values as $value) {
+                $created[] = $this->http->request('POST', $this->rowsPath(), $value);
+            }
+            return $created;
         }
         if ($this->mode === 'update') {
             if ($this->singleId !== null && $this->singleId !== '') {
@@ -177,6 +179,19 @@ class QueryBuilder
         }
         $data = $this->http->request('GET', $this->rowsPath() . $this->queryString());
         return HttpClient::asList($data)['items'];
+    }
+
+    /** Run a select and return the full list envelope (items/total/limit/offset). */
+    public function executeList(): array
+    {
+        $data = $this->http->request('GET', $this->rowsPath() . $this->queryString());
+        return HttpClient::asList($data);
+    }
+
+    /** Server-side total of rows matching the current filters (envelope `total`). */
+    public function executeCount(): int
+    {
+        return (int)($this->executeList()['total'] ?? 0);
     }
 
     /** PHP alias for execute(). */
