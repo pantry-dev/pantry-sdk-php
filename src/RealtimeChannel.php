@@ -74,8 +74,26 @@ class RealtimeChannel
         if ($event !== '' && $event !== '*') {
             $params['event'] = $event;
         }
+        // Headers are the primary credential transport; the query fallback
+        // keeps behaviour identical to the other SDKs. The server only
+        // honours a client key from the query string.
+        $apiKey = $this->http->apiKeyValue();
+        $token = $this->http->accessTokenValue();
+        if ($apiKey !== null && $apiKey !== '') {
+            $params['key'] = $apiKey;
+        }
+        if ($token !== null && $token !== '') {
+            $params['access_token'] = $token;
+        }
         $url = $this->http->projectURL('realtime', '/subscribe') . '?' . http_build_query($params);
-        $ctx = stream_context_create(['http' => ['method' => 'GET', 'ignore_errors' => true, 'timeout' => 0]]);
+        $lines = ['Accept: text/event-stream'];
+        if ($apiKey !== null && $apiKey !== '') {
+            $lines[] = 'X-Pantry-Key: ' . $apiKey;
+        }
+        if ($token !== null && $token !== '') {
+            $lines[] = 'Authorization: Bearer ' . $token;
+        }
+        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => implode("\r\n", $lines), 'ignore_errors' => true, 'timeout' => 0]]);
         $fp = @fopen($url, 'r', false, $ctx);
         if ($fp === false) {
             throw new PantryError('realtime: could not open SSE stream', 0);

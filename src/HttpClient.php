@@ -103,6 +103,18 @@ class HttpClient
         return $this->accessToken === null ? null : (string)$this->accessToken;
     }
 
+    /** The configured API key, for transports such as SSE query fallback. */
+    public function apiKeyValue(): ?string
+    {
+        return $this->apiKey;
+    }
+
+    /** The current access token, for transports such as SSE query fallback. */
+    public function accessTokenValue(): ?string
+    {
+        return $this->token();
+    }
+
     /**
      * @param mixed $body array|string|null — arrays are JSON-encoded.
      * @return mixed decoded `data`, or raw string when $raw is true.
